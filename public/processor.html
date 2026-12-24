@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Processor - AyurChain</title><link rel="stylesheet" href="style.css">
+<style>#qrs{display:flex;flex-wrap:wrap;gap:10px}#qrs figure{margin:0;text-align:center;font-size:11px}#qrs img{width:140px}@media print{header,.card:not(#sheet),button{display:none}}</style></head>
+<body><header class="top" id="topbar"></header><main class="wrap">
+<h2>Create a product lot</h2><div id="walletCard"></div>
+<div class="card"><label for="b">Lab-approved batch</label><select id="b"></select>
+<label for="g">Raw herb per pack (grams)</label><input id="g" type="number" min="1" value="50">
+<label for="n">Number of packs (max 100)</label><input id="n" type="number" min="1" value="10">
+<button class="btn primary" id="go">Create lot</button><p id="msg"></p></div>
+<div class="card"><h3>My lots</h3><div id="lots"></div></div>
+<div class="card" id="sheet"><h3>Pack QR codes</h3><div id="qrs">Choose a lot above.</div></div></main>
+<script src="app.js"></script><script src="/vendor/ethers/ethers.umd.min.js"></script><script src="wallet.js"></script>
+<script>
+async function load() {
+  const d = await api("/api/lots");
+  $("b").innerHTML = d.batches.map((b) => `<option value="${esc(b.id)}">${esc(b.name)} - ${b.remaining} g left - ${esc(b.id)}</option>`).join("");
+  $("lots").innerHTML = d.lots.map((l) => `<p><code>${esc(l.id)}</code> ${l.pack_count} × ${l.grams_per_pack} g <button class="mini" onclick="show('${esc(l.id)}')">Show QR codes</button></p>`).join("") || "No lots yet.";
+}
+async function show(id) {
+  const packs = await api(`/api/lots/${id}/packs`);
+  $("qrs").innerHTML = packs.map((p) => `<figure><a href="${esc(p.url)}" target="_blank"><img src="${p.qr}" alt="Pack QR"></a><figcaption>${esc(p.id)}</figcaption></figure>`).join("");
+}
+$("go").onclick = async () => {
+  $("go").disabled = true; $("msg").textContent = "Working (up to 30 seconds on-chain)...";
+  try {
+    const r = await chainTx({ action: "lot", batchId: $("b").value, gramsPerPack: $("g").value, packCount: $("n").value });
+    await load(); await show(r.lotId); $("msg").textContent = "Created " + r.lotId;
+  } catch (e) { $("msg").textContent = e.message; }
+  $("go").disabled = false;
+};
+if (guard("processor")) { initWallet("walletCard"); load(); }
+</script></body></html>

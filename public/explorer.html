@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AyurChain - Ledger explorer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top" id="topbar"></header>
+<main class="wrap">
+  <div class="page-head"><p class="eyebrow dark">Ledger explorer</p><h2>Signed hash-chain</h2></div>
+  <div class="card">
+    <p id="status">Loading...</p>
+    <p class="muted">Every block links to the previous one and is signed. Changing any past record breaks the chain and shows up here.</p>
+    <div style="overflow-x:auto"><table id="t"></table></div>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+fetch("/api/public/chain").then((r) => r.json()).then((d) => {
+  $("status").innerHTML = `Chain status: <span class="badge ${d.chain_valid ? "b-ok" : "b-bad"}">${d.chain_valid ? "VALID" : "BROKEN"}</span>`;
+  $("t").innerHTML = "<tr><th>#</th><th>Time</th><th>Batch</th><th>Event</th><th>Block hash</th><th>OK</th></tr>" +
+    d.blocks.map((b) => `<tr><td>${b.idx}</td><td>${new Date(b.ts * 1000).toLocaleString()}</td>
+      <td><a href="verify.html?id=${encodeURIComponent(b.batch_id)}">${esc(b.batch_id)}</a></td><td>${esc(b.event_type)}</td>
+      <td><code>${esc(b.block_hash)}</code></td>
+      <td class="${b.valid ? "ok" : "bad"}">${b.valid ? "yes" : "NO"}</td></tr>`).join("");
+}).catch(() => { $("status").textContent = "Could not load the ledger."; });
+</script>
+</body>
+</html>

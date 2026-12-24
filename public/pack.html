@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AyurChain - Check your pack</title><link rel="stylesheet" href="/style.css">
+<style>.alert{padding:16px;border-radius:12px;font-weight:700;margin:12px 0;background:var(--badbg);color:var(--bad);border:2px solid var(--bad)}.alert.w{background:var(--warnbg);color:var(--warn);border-color:var(--warn)}ol li{margin:10px 0}</style></head>
+<body><main class="wrap"><p style="text-align:right"><select id="lang" style="width:auto" aria-label="Language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="te">తెలుగు</option></select></p>
+<div id="out" class="card">…</div></main>
+<script src="/vendor/ethers/ethers.umd.min.js"></script>
+<script>
+const $ = (i) => document.getElementById(i);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const pack = location.pathname.split("/").pop();
+let T = {}, D = null;
+const store = (k, v) => { try { if (v) localStorage.setItem(k, v); return localStorage.getItem(k); } catch { return null; } };
+const device = store("device") || Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, "0")).join("");
+store("device", device);
+const hex = async (buf) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buf)), (x) => x.toString(16).padStart(2, "0")).join("");
+const day = (s) => s ? new Date(s).toLocaleDateString($("lang").value + "-IN") : "";
+
+const scan = (pos) => fetch("/api/public/scan", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ pack, device, lat: pos?.coords.latitude, lng: pos?.coords.longitude }) }).then((r) => r.json());
+
+async function readChain(hash) {
+  const cfg = await (await fetch("/api/config")).json();
+  if (!cfg.enabled) return null;
+  const c = new ethers.Contract(cfg.contract, cfg.abi, new ethers.JsonRpcProvider(cfg.rpc, cfg.chainId, { staticNetwork: true }));
+  const lotId = await c.packLot("0x" + hash);
+  if (lotId === ethers.ZeroHash) return null;
+  const lot = await c.getLot(lotId), b = await c.getBatch(lot.batchId);
+  return { herb: b.herb, harvest: Number(b.harvestedAt) * 1000, tested: Number(b.testedAt) * 1000, passed: b.passed, recalled: b.recalled,
+    packed: Number(lot.createdAt) * 1000, grams: Number(lot.gramsPerPack), report: b.reportHash.slice(2) };
+}
+async function start() {
+  const s = await scan();
+  let c = null;
+  try { c = await readChain(s.hash); } catch {}
+  const r = s.record;
+  // The blockchain wins. A recall on either side is shown.
+  const x = c || (r && { herb: r.name, harvest: r.collected_on, passed: r.status === "certified", recalled: !!r.recalled, packed: r.created_at, grams: r.grams_per_pack, report: r.report });
+  if (x) x.recalled = x.recalled || !!r?.recalled;
+  D = { x, onChain: !!c, warn: s.warn, devices: s.devices };
+  paint();
+}
+function paint() {
+  const t = (k) => esc(T[k] || k), { x } = D;
+  if (!x) return void ($("out").innerHTML = `<div class="alert">${t("unknown")}</div>`);
+  const step = (name, detail) => `<li><b>${t(name)}</b><br>${detail}</li>`;
+  $("out").innerHTML = `${x.recalled ? `<div class="alert">${t("recalled")}</div>` : ""}
+    ${D.warn ? `<div class="alert w">${t("clone")} (${D.devices})</div>` : ""}
+    <h2>${esc(x.herb)}</h2><p class="muted">${t(D.onChain ? "fromChain" : "fromServer")}</p>
+    <ol>${step("harvest", day(x.harvest))}
+    ${step("lab", `${t(x.recalled || !x.passed ? "failed" : "passed")} ${day(x.tested)}`)}
+    ${step("packaging", `${day(x.packed)} · ${x.grams} g`)}
+    ${step("status", t(x.recalled ? "doNotUse" : "ok"))}</ol>
+    ${x.report ? `<button class="btn primary" id="vr">${t("verify")}</button> <a href="/api/public/report/${x.report}" target="_blank">${t("open")}</a><p id="res"></p>` : ""}
+    <button class="btn ghost" id="loc">${t("share")}</button><p class="muted">${t("privacy")}</p>`;
+  if (x.report) $("vr").onclick = async () => {
+    try {
+      const f = await fetch("/api/public/report/" + x.report);
+      if (!f.ok) throw 0;
+      const same = (await hex(await f.arrayBuffer())) === x.report;
+      $("res").className = same ? "ok" : "err"; $("res").textContent = T[same ? "match" : "mismatch"];
+    } catch { $("res").textContent = T.noReport; }
+  };
+  $("loc").onclick = () => navigator.geolocation.getCurrentPosition(async (p) => { await scan(p); $("loc").textContent = T.shared; }, () => {});
+}
+async function setLang(l) {
+  T = await (await fetch(`/i18n/${l}.json`)).json();
+  document.documentElement.lang = l; store("lang", l); $("lang").value = l;
+  if (D) paint();
+}
+$("lang").onchange = (e) => setLang(e.target.value);
+setLang(store("lang") || "en").then(start).catch(() => ($("out").textContent = T.error || "Could not load. Please retry."));
+</script></body></html>
